@@ -118,7 +118,7 @@ const Config = {
     scrubbers: [
       "j.smith@raimak.com",
       "s.polanco@raimak.com",
-      "s.garcia@raimak.com",
+      "s.garica@raimak.com",
       "m.bunt@raimak.com",
       "m.galeana@raimak.com",
       "c.foor@raimak.com",
