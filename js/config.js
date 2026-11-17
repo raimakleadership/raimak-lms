@@ -74,18 +74,17 @@ const Config = {
 
   // Current products options — alphabetical
   currentProducts: [
-    "Home Phone + Internet + VAS",
     "Internet",
     "Internet + VAS",
     "Internet + Phone",
     "Internet + Phone + VAS",
     "Internet + TV",
+    "Internet + TV + VAS",
     "Internet + TV + Phone",
-    "Internet + TV + Phone + VA",
-    "Other",
+    "Internet + TV + Phone + VAS",
     "Phone",
-    "TV",
-    "TV + Phone",
+    "Phone + TV",
+    "Other",
   ],
 
   leadSources: [

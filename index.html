@@ -941,7 +941,7 @@
     <!-- ========================================== -->
     <!-- TEMPLATE: SCRUB HUB INDIVIDUAL CARD (LIST) -->
     <!-- ========================================== -->   
-<template id="tmpl-scrub-card">
+    <template id="tmpl-scrub-card">
       <div class="feed-card scrub-card" style="margin-bottom: 16px">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
           <span class="feed-label" id="sc-lead-type">Frontier Staging Queue</span>
@@ -973,7 +973,7 @@
               <label>Current Products</label>
               <select id="sc-products" class="form-input"><option value="">Select products...</option></select>
             </div>
-            <!-- 🚀 NEW: AUTOPAY DROPDOWN LIST VIEW -->
+            
             <div class="form-group" style="flex: 1;">
               <label>AutoPay</label>
               <select id="sc-autopay" class="form-input">
@@ -982,15 +982,22 @@
                 <option value="ACH - Credit Card">ACH - Credit Card</option>
               </select>
             </div>
+            
             <div class="form-group" style="flex: 1;">
               <label>Lead Status</label>
               <select id="sc-status" class="form-input">
                 <option value="New">Active (Keep in Queue)</option>
+                <option value="Pending Order">Pending Order</option> 
                 <option value="FNQ">FNQ</option>
                 <option value="Already Has Fiber">Already Has Fiber</option>
                 <option value="Do Not Call">Do Not Call</option>
               </select>
             </div>
+          </div>
+          
+          <div id="sc-pending-date-wrap" style="display: none; padding: 12px; margin-top: 12px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 6px;">
+            <label style="font-size: 11px; font-weight: 700; color: #047857; margin-bottom: 4px; display: block;">Install Date / Follow-Up Check (Required)</label>
+            <input type="datetime-local" id="sc-callback-date" class="form-input" style="border-color: #10b981; background: #fff; color: #1a2640;" />
           </div>
         </div>
 
@@ -1006,7 +1013,7 @@
       </div>
     </template>
 
-   <template id="tmpl-scrub-mini-card">
+    <template id="tmpl-scrub-mini-card">
       <div class="scrub-mini-card feed-customer-info" style="padding: 16px; display: flex; flex-direction: column; gap: 12px;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div style="font-weight: 700; color: #0f172a; font-size: 14px; line-height: 1.3;" id="scm-address">Address</div>
@@ -1049,7 +1056,6 @@
         </div>
         
         <div style="display: flex; gap: 8px;">
-          <!-- 🚀 NEW: AUTOPAY DROPDOWN MINI VIEW -->
           <div style="flex: 1;">
             <label style="font-size: 11px; margin-bottom: 2px;">AutoPay</label>
             <select id="scm-autopay" class="form-input" style="padding: 6px 10px; font-size: 13px; height: 32px;">
@@ -1062,11 +1068,17 @@
             <label style="font-size: 11px; margin-bottom: 2px;">Lead Status</label>
             <select id="scm-status" class="form-input" style="padding: 6px 10px; font-size: 13px; height: 32px; border-color: #fca5a5; color: #991b1b; background: #fef2f2;">
               <option value="New" style="color: #1a2640;">Active</option>
+              <option value="Pending Order" style="color: #047857;">Pending Order</option> 
               <option value="FNQ">FNQ</option>
               <option value="Already Has Fiber">Already Has Fiber</option>
               <option value="Do Not Call">Do Not Call</option>
             </select>
           </div>
+        </div>
+        
+        <div id="scm-pending-date-wrap" style="display: none; padding: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 4px; margin-top: 4px;">
+          <label style="font-size: 10px; font-weight: 700; color: #047857; margin-bottom: 2px; display: block;">Follow-Up Check</label>
+          <input type="datetime-local" id="scm-callback-date" class="form-input" style="padding: 4px 6px; font-size: 12px; border-color: #10b981;" />
         </div>
 
         <textarea id="scm-notes" class="form-input form-textarea" placeholder="Note..." style="min-height: 40px; padding: 6px 10px; font-size: 13px; margin-top: 4px;"></textarea>

@@ -6751,9 +6751,26 @@ State.scrubFilters = State.scrubFilters || {
   sort: "newest",
 };
 
+// ==========================================
+// 🚀 1. SCRUB HUB (MAIN SHELL & CACHE)
+// ==========================================
+// Initialize cache if it doesn't exist yet
+State.scrubFilters = State.scrubFilters || {
+  batch: "all",
+  state: "all",
+  type: "all",
+  sort: "newest",
+};
+
 function renderScrubHub() {
   const badStatuses = ["FNQ", "Already Has Fiber", "Do Not Call"];
+
   const unscrubbedLeads = State.leads.filter((l) => {
+    // 🚀 NEW: STRICT UNASSIGNED CHECK - Only show leads with no owner
+    const isUnassigned = !l.assignedTo || l.assignedTo.trim() === "";
+    if (!isUnassigned) return false;
+
+    // Ensure bad leads pop off the queue instantly even without a BTN
     if (Config.terminalStatuses && Config.terminalStatuses.includes(l.status))
       return false;
     if (badStatuses.includes(l.status)) return false;
@@ -6768,9 +6785,11 @@ function renderScrubHub() {
   if (!template) return;
   const clone = template.content.cloneNode(true);
 
+  // Wire up the Daily Scrub Counter
   const scrubCountText = clone.getElementById("scrub-count-text");
   if (scrubCountText) {
-    scrubCountText.textContent = getMyScrubsToday();
+    scrubCountText.textContent =
+      typeof getMyScrubsToday === "function" ? getMyScrubsToday() : 0;
   }
 
   const countEl = clone.getElementById("scrub-hub-count");
@@ -6790,7 +6809,7 @@ function renderScrubHub() {
         <div class="card" style="text-align:center; padding:60px 20px;">
           <div style="font-size:4rem; margin-bottom:20px;">✨</div>
           <h2 class="view-title">Queue Empty!</h2>
-          <p style="color:var(--text-3); margin-bottom:24px;">All active leads have BTNs assigned.</p>
+          <p style="color:var(--text-3); margin-bottom:24px;">All unassigned leads have BTNs or have been resolved.</p>
           <button class="btn-primary" onclick="this.innerHTML='Syncing...'; this.disabled=true; typeof loadAllData === 'function' ? loadAllData() : window.location.reload();">Check for Updates</button>
         </div>`;
     }
@@ -6987,7 +7006,6 @@ function renderScrubHub() {
   [batchSelect, stateSelect, typeSelect, sortSelect].forEach((el) => {
     if (el)
       el.addEventListener("change", () => {
-        // 🚀 THE FIX: Cache selection immediately
         if (el === batchSelect) {
           State.scrubFilters.batch = el.value;
           updateDropdowns();
@@ -7015,15 +7033,14 @@ function renderScrubHub() {
     });
   }
 
-  // 🚀 THE FIX: Restore cached values before final render
+  // Restore cached values before final render
   if (batchSelect && State.scrubFilters.batch)
     batchSelect.value = State.scrubFilters.batch;
   if (sortSelect && State.scrubFilters.sort)
     sortSelect.value = State.scrubFilters.sort;
-  updateDropdowns(); // Populate dependent dropdowns based on restored batch
+  updateDropdowns();
 
   if (stateSelect && State.scrubFilters.state) {
-    // Ensure the cached state is actually an option before setting it
     const optionExists = Array.from(stateSelect.options).some(
       (opt) => opt.value === State.scrubFilters.state,
     );
@@ -7062,6 +7079,8 @@ function renderScrubCard(lead) {
     products: clone.getElementById("sc-products"),
     autopay: clone.getElementById("sc-autopay"),
     status: clone.getElementById("sc-status"),
+    pendingWrap: clone.getElementById("sc-pending-date-wrap"), // 🚀 NEW
+    callbackDate: clone.getElementById("sc-callback-date"), // 🚀 NEW
     notes: clone.getElementById("sc-notes"),
     pastNotes: clone.getElementById("sc-past-notes"),
     address: clone.getElementById("sc-address"),
@@ -7123,25 +7142,34 @@ function renderScrubCard(lead) {
 
   if (elements.btn) elements.btn.value = lead.btn || "";
   if (elements.cbr) elements.cbr.value = lead.cbr || "";
-
-  // 🚀 NEW: Blank out the MRC if it is exactly 0 or "0"
   if (elements.mrc) {
     elements.mrc.value =
       lead.currentMRC == 0 || lead.currentMRC === "0"
         ? ""
         : lead.currentMRC || "";
   }
-
   if (elements.autopay) elements.autopay.value = lead.autoPay || "None";
 
-  if (elements.status)
+  // 🚀 STATUS DROPDOWN LISTENER
+  if (elements.status) {
     elements.status.value = [
       "FNQ",
       "Already Has Fiber",
       "Do Not Call",
+      "Pending Order",
     ].includes(lead.status)
       ? lead.status
       : "New";
+
+    elements.status.addEventListener("change", (e) => {
+      if (e.target.value === "Pending Order") {
+        elements.pendingWrap.style.display = "block";
+      } else {
+        elements.pendingWrap.style.display = "none";
+        elements.callbackDate.value = "";
+      }
+    });
+  }
 
   if (
     elements.products &&
@@ -7189,6 +7217,9 @@ function renderScrubCard(lead) {
     const newAutoPay = elements.autopay ? elements.autopay.value : "None";
     const newStatus = elements.status ? elements.status.value : "New";
     const newNoteText = elements.notes ? elements.notes.value.trim() : "";
+    const pendingDateString = elements.callbackDate
+      ? elements.callbackDate.value
+      : "";
 
     const newFirstName = elements.firstName
       ? elements.firstName.value.trim()
@@ -7196,17 +7227,36 @@ function renderScrubCard(lead) {
     const newLastName = elements.lastName ? elements.lastName.value.trim() : "";
     const newFullName = (newFirstName + " " + newLastName).trim();
 
+    // 🚀 VALIDATION CHECKS
     const isBadLead = ["FNQ", "Already Has Fiber", "Do Not Call"].includes(
       newStatus,
     );
-    if (!newBtn && !isBadLead) {
+    const isPendingOrder = newStatus === "Pending Order";
+    const isTerminalOrPending = isBadLead || isPendingOrder;
+
+    if (!newBtn && !isTerminalOrPending) {
       return (
         typeof UI !== "undefined" &&
         UI.showToast(
-          "A BTN is required unless marking as a Bad Lead.",
+          "A BTN is required unless marking as Bad Lead or Pending Order.",
           "warning",
         )
       );
+    }
+
+    if (isPendingOrder && !pendingDateString) {
+      return (
+        typeof UI !== "undefined" &&
+        UI.showToast(
+          "A Follow-Up Date is required for Pending Orders.",
+          "warning",
+        )
+      );
+    }
+
+    let parsedCallback = null;
+    if (pendingDateString) {
+      parsedCallback = new Date(pendingDateString).toISOString();
     }
 
     elements.saveBtn.textContent = "Scrubbing...";
@@ -7214,6 +7264,9 @@ function renderScrubCard(lead) {
     elements.saveBtn.style.opacity = "0.7";
 
     try {
+      const user = State.currentUser || {};
+      const activityEmail = (user.email || "").toLowerCase().trim();
+
       let currentPrev = lead.previousAgents || "";
       if (!currentPrev.includes("Scrubbed")) {
         currentPrev = currentPrev ? currentPrev + ", Scrubbed" : "Scrubbed";
@@ -7229,12 +7282,14 @@ function renderScrubCard(lead) {
         LastName: newLastName,
         Title: newFullName,
         PreviousAgents: currentPrev,
+        Status: isTerminalOrPending ? newStatus : "New",
       };
 
-      if (isBadLead) {
-        payload.Status = newStatus;
-      } else {
-        payload.Status = "New";
+      if (parsedCallback) payload.CallbackDateTime = parsedCallback;
+
+      // 🚀 THE GHOST FIX: If terminal or pending, permanently assign it to the scrubber!
+      if (isTerminalOrPending && activityEmail) {
+        payload.Agent_x0020_Assigned = activityEmail;
       }
 
       let finalNotes = lead.notes || "";
@@ -7246,8 +7301,7 @@ function renderScrubCard(lead) {
           today.getDate().toString().padStart(2, "0") +
           "/" +
           String(today.getFullYear()).slice(-2);
-        const user = State.currentUser;
-        const agentTag = user && user.name ? " - " + user.name : "";
+        const agentTag = user.name ? " - " + user.name : "";
 
         const apTag = newAutoPay !== "None" ? ` [AP: ${newAutoPay}]` : "";
         const stamped = `[${dateStamp}${agentTag}] Scrubbed${apTag}\n\n${newNoteText}`;
@@ -7256,15 +7310,12 @@ function renderScrubCard(lead) {
         payload.Notes = finalNotes;
       }
 
-      const user = State.currentUser;
-      const activityEmail = (user && user.email) || "";
-
       await Graph.updateLead(lead.id, payload);
       await Graph.logActivity({
         LeadID: lead.id,
         Title: newFullName || "Unknown Lead",
-        ActionType: isBadLead
-          ? `Scrubbed (Bad Lead: ${newStatus})`
+        ActionType: isTerminalOrPending
+          ? `Scrubbed (Status: ${newStatus})`
           : "Scrubbed (BTN Added)",
         AgentEmail: activityEmail,
         Notes: newNoteText
@@ -7281,7 +7332,9 @@ function renderScrubCard(lead) {
       lead.lastName = newLastName;
       lead.name = newFullName;
       lead.previousAgents = currentPrev;
-      lead.status = isBadLead ? newStatus : "New";
+      lead.status = isTerminalOrPending ? newStatus : "New";
+      if (isTerminalOrPending && activityEmail) lead.assignedTo = activityEmail; // RAM update
+      if (parsedCallback) lead.callbackAt = parsedCallback; // RAM update
       if (newNoteText) lead.notes = finalNotes;
 
       if (typeof UI !== "undefined")
@@ -7339,6 +7392,8 @@ function renderScrubGroup(leadsChunk) {
       products: miniClone.getElementById("scm-products"),
       autopay: miniClone.getElementById("scm-autopay"),
       status: miniClone.getElementById("scm-status"),
+      pendingWrap: miniClone.getElementById("scm-pending-date-wrap"), // 🚀 NEW
+      callbackDate: miniClone.getElementById("scm-callback-date"), // 🚀 NEW
       notes: miniClone.getElementById("scm-notes"),
     };
 
@@ -7399,25 +7454,34 @@ function renderScrubGroup(leadsChunk) {
 
     if (elements.btn) elements.btn.value = lead.btn || "";
     if (elements.cbr) elements.cbr.value = lead.cbr || "";
-
-    // 🚀 NEW: Blank out the MRC if it is exactly 0 or "0"
     if (elements.mrc) {
       elements.mrc.value =
         lead.currentMRC == 0 || lead.currentMRC === "0"
           ? ""
           : lead.currentMRC || "";
     }
-
     if (elements.autopay) elements.autopay.value = lead.autoPay || "None";
 
-    if (elements.status)
+    // 🚀 GRID STATUS DROPDOWN LISTENER
+    if (elements.status) {
       elements.status.value = [
         "FNQ",
         "Already Has Fiber",
         "Do Not Call",
+        "Pending Order",
       ].includes(lead.status)
         ? lead.status
         : "New";
+
+      elements.status.addEventListener("change", (e) => {
+        if (e.target.value === "Pending Order") {
+          elements.pendingWrap.style.display = "block";
+        } else {
+          elements.pendingWrap.style.display = "none";
+          elements.callbackDate.value = "";
+        }
+      });
+    }
 
     if (
       elements.products &&
@@ -7456,6 +7520,11 @@ function renderScrubGroup(leadsChunk) {
       const newNote = document
         .getElementById(`scm-notes-${lead.id}`)
         .value.trim();
+      const pendingDateString = document.getElementById(
+        `scm-callback-date-${lead.id}`,
+      )
+        ? document.getElementById(`scm-callback-date-${lead.id}`).value
+        : "";
 
       const newFirstName = document
         .getElementById(`scm-first-name-${lead.id}`)
@@ -7468,8 +7537,10 @@ function renderScrubGroup(leadsChunk) {
       const isBadLead = ["FNQ", "Already Has Fiber", "Do Not Call"].includes(
         newStatus,
       );
+      const isPendingOrder = newStatus === "Pending Order";
+      const isTerminalOrPending = isBadLead || isPendingOrder;
 
-      if (!newBtn && !isBadLead) {
+      if (!newBtn && !isTerminalOrPending) {
         if (typeof UI !== "undefined")
           UI.showToast(
             `Validation failed: Lead at ${lead.address} is missing a BTN.`,
@@ -7477,6 +7548,21 @@ function renderScrubGroup(leadsChunk) {
           );
         validationFailed = true;
         return;
+      }
+
+      if (isPendingOrder && !pendingDateString) {
+        if (typeof UI !== "undefined")
+          UI.showToast(
+            `Validation failed: Lead at ${lead.address} is missing a Follow-Up Date.`,
+            "warning",
+          );
+        validationFailed = true;
+        return;
+      }
+
+      let parsedCallback = null;
+      if (pendingDateString) {
+        parsedCallback = new Date(pendingDateString).toISOString();
       }
 
       let currentPrev = lead.previousAgents || "";
@@ -7496,10 +7582,11 @@ function renderScrubGroup(leadsChunk) {
           LastName: newLastName,
           Title: newFullName,
           PreviousAgents: currentPrev,
-          Status: isBadLead ? newStatus : "New",
+          Status: isTerminalOrPending ? newStatus : "New",
           _noteContent: newNote,
+          _parsedCallback: parsedCallback, // Passed through hidden property
         },
-        isBadLead: isBadLead,
+        isTerminalOrPending: isTerminalOrPending,
       });
     });
 
@@ -7510,13 +7597,23 @@ function renderScrubGroup(leadsChunk) {
     saveBtn.style.opacity = "0.7";
 
     try {
-      const user = State.currentUser;
-      const activityEmail = (user && user.email) || "";
+      const user = State.currentUser || {};
+      const activityEmail = (user.email || "").toLowerCase().trim();
 
       await Promise.all(
         batchUpdates.map(async (item) => {
           const payload = { ...item.updates };
+
           delete payload._noteContent;
+          const callbackBackup = payload._parsedCallback;
+          delete payload._parsedCallback;
+
+          if (callbackBackup) payload.CallbackDateTime = callbackBackup;
+
+          // 🚀 THE GHOST FIX BATCH: Assign it!
+          if (item.isTerminalOrPending && activityEmail) {
+            payload.Agent_x0020_Assigned = activityEmail;
+          }
 
           let finalNotes = item.lead.notes || "";
           if (item.updates._noteContent) {
@@ -7527,7 +7624,7 @@ function renderScrubGroup(leadsChunk) {
               today.getDate().toString().padStart(2, "0") +
               "/" +
               String(today.getFullYear()).slice(-2);
-            const agentTag = user && user.name ? " - " + user.name : "";
+            const agentTag = user.name ? " - " + user.name : "";
 
             const apTag =
               item.updates.AutoPay !== "None"
@@ -7543,8 +7640,8 @@ function renderScrubGroup(leadsChunk) {
           await Graph.logActivity({
             LeadID: item.lead.id,
             Title: item.updates.Title || "Unknown Lead",
-            ActionType: item.isBadLead
-              ? `Scrubbed (Bad Lead: ${item.updates.Status})`
+            ActionType: item.isTerminalOrPending
+              ? `Scrubbed (Status: ${item.updates.Status})`
               : "Scrubbed (BTN Added)",
             AgentEmail: activityEmail,
             Notes: item.updates._noteContent
@@ -7562,6 +7659,9 @@ function renderScrubGroup(leadsChunk) {
           item.lead.name = item.updates.Title;
           item.lead.previousAgents = item.updates.PreviousAgents;
           item.lead.status = item.updates.Status;
+          if (item.isTerminalOrPending && activityEmail)
+            item.lead.assignedTo = activityEmail; // RAM update
+          if (callbackBackup) item.lead.callbackAt = callbackBackup; // RAM update
           if (item.updates._noteContent) item.lead.notes = finalNotes;
         }),
       );
