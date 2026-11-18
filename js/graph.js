@@ -1261,8 +1261,9 @@ const Graph = (() => {
 
     const stats = {};
     for (const entry of todayEntries) {
-      const agentEmail = (entry.agent || "").toLowerCase().trim();
-      const agent = emailToName[agentEmail] || entry.agent || "Unknown";
+      const rawAgent = entry.agent || entry.AgentEmail || "";
+      const agentEmail = rawAgent.toLowerCase().trim();
+      const agent = emailToName[agentEmail] || rawAgent || "Unknown";
 
       if (!stats[agent]) {
         stats[agent] = {
@@ -1270,27 +1271,26 @@ const Graph = (() => {
           actions: [],
           uniqueLeads: new Set(),
           uniqueSales: new Set(),
-          uniqueScrubs: new Set(), // 🚀 NEW: Tracking Unique Scrubs
+          uniqueScrubs: new Set(),
         };
       }
 
+      const actionStr = (entry.action || entry.ActionType || "").trim();
+      const leadId = entry.leadId || entry.LeadID;
+
       // Check if it's a contact
       const isContact =
-        entry.action &&
-        (entry.action.indexOf("Status:") === 0 ||
-          entry.action.includes("Contact"));
-      if (isContact && entry.leadId) stats[agent].uniqueLeads.add(entry.leadId);
+        actionStr &&
+        (actionStr.indexOf("Status:") === 0 || actionStr.includes("Contact"));
+      if (isContact && leadId) stats[agent].uniqueLeads.add(String(leadId));
 
       // Check if it's a sale
-      if (entry.action === "Status: " + Config.soldStatus && entry.leadId)
-        stats[agent].uniqueSales.add(entry.leadId);
+      if (actionStr === "Status: " + Config.soldStatus && leadId)
+        stats[agent].uniqueSales.add(String(leadId));
 
-      // 🚀 NEW: Check if it's a Scrub
-      const actionStr = entry.action || entry.ActionType || "";
-      const isScrub =
-        actionStr === "Scrubbed (BTN Added)" ||
-        actionStr.startsWith("Scrubbed (Bad Lead:");
-      if (isScrub && entry.leadId) stats[agent].uniqueScrubs.add(entry.leadId);
+      // Check if it's any Scrub (BTN Added, Bad Lead, Pending Order, etc.)
+      const isScrub = actionStr.toLowerCase().startsWith("scrubbed");
+      if (isScrub && leadId) stats[agent].uniqueScrubs.add(String(leadId));
 
       stats[agent].actions.push(entry);
     }
@@ -1298,7 +1298,6 @@ const Graph = (() => {
     return Object.values(stats)
       .map(function (s) {
         // 🚀 CALCULATE AVERAGE CADENCE
-        // Sort actions by time (oldest to newest)
         const sorted = s.actions.sort(
           (a, b) => new Date(a.timestamp) - new Date(b.timestamp),
         );
@@ -1323,14 +1322,14 @@ const Graph = (() => {
         s.avgTime = avgMs > 0 ? `${mins}m ${secs}s` : "—";
         s.contacts = s.uniqueLeads.size;
         s.sold = s.uniqueSales.size;
-        s.scrubs = s.uniqueScrubs.size; // 🚀 NEW: Assign scrubs to final object
+        s.scrubs = s.uniqueScrubs.size;
 
         delete s.uniqueLeads;
         delete s.uniqueSales;
-        delete s.uniqueScrubs; // Clean up the Set
+        delete s.uniqueScrubs;
         return s;
       })
-      .sort((a, b) => b.contacts - a.contacts);
+      .sort((a, b) => b.contacts - a.contacts || b.scrubs - a.scrubs);
   }
 
   // ============================================================
@@ -1353,8 +1352,9 @@ const Graph = (() => {
 
       // 🚀 CELINDA SHIELD: Bypass all recycle rules for her DialMyCalls campaign
       const isCelinda =
-        lead.assignedTo &&
-        lead.assignedTo.trim().toLowerCase() === "remote incomplete";
+        (lead.assignedTo &&
+          lead.assignedTo.trim().toLowerCase() === "remote incomplete") ||
+        "florida incomplete";
 
       // 🚀 THE BOUNCER: Is an agent actually holding this lead?
       const isAssigned = !!(lead.assignedTo && lead.assignedTo.trim() !== "");
