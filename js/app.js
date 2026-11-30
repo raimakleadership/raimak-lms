@@ -3095,7 +3095,11 @@ async function renderAssignLeads() {
         <input type="checkbox" id="bulk-unworked-check" style="cursor:pointer; width:15px; height:15px;"> Unworked Only
       </label>
 
-      <!-- 🚀 NEW: Worked At Least Once Checkbox -->
+      <!-- 🚀 NEW: Unworked & Scrubbed Checkbox -->
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#0D1B3E; cursor:pointer; margin-left:8px;">
+        <input type="checkbox" id="bulk-unworked-scrubbed-check" style="cursor:pointer; width:15px; height:15px;"> Unworked (Scrubbed)
+      </label>
+
       <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#0D1B3E; cursor:pointer; margin-left:8px;">
         <input type="checkbox" id="bulk-worked-check" style="cursor:pointer; width:15px; height:15px;"> Worked At Least Once
       </label>
@@ -3128,10 +3132,8 @@ async function renderAssignLeads() {
 
         <span id="agent-readiness-badge" style="display:none; align-items:center; padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 700; transition: all 0.2s ease; white-space: nowrap;"></span>
         
-        <!-- 🚀 NEW: The Last Batch Indicator -->
         <span id="agent-last-batch-badge" style="display:none; align-items:center; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; color: #475569; background: #F1F5F9; white-space: nowrap; border: 1px solid #CBD5E1;"></span>
         
-        <!-- 🚀 NEW: The Recommendation Badge -->
         <span id="agent-recommendation-badge" style="display:none; align-items:center; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0369A1; background: #E0F2FE; white-space: nowrap; border: 1px solid #7DD3FC;"></span>
 
         <div style="display:flex; align-items:center; gap:12px; margin-left: auto;">
@@ -3168,6 +3170,9 @@ async function renderAssignLeads() {
   let currentPage = 1;
   const itemsPerPage = 25;
   const unworkedCheck = document.getElementById("bulk-unworked-check");
+  const unworkedScrubbedCheck = document.getElementById(
+    "bulk-unworked-scrubbed-check",
+  );
   const workedCheck = document.getElementById("bulk-worked-check");
   const typeSelect = document.getElementById("bulk-type-select");
   const stateSelect = document.getElementById("bulk-state-select");
@@ -3233,16 +3238,16 @@ async function renderAssignLeads() {
     const selectedState = stateSelect ? stateSelect.value : "all";
     const selectedBatch = batchSelect ? batchSelect.value : "all";
     const selectedSort = sortSelect ? sortSelect.value : "newest";
-    const requireUnworked = unworkedCheck ? unworkedCheck.checked : false;
-    const requireWorked = workedCheck ? workedCheck.checked : false;
+    const workFilters = {
+      requireUnworked: unworkedCheck ? unworkedCheck.checked : false,
+      requireUnworkedScrubbed: unworkedScrubbedCheck
+        ? unworkedScrubbedCheck.checked
+        : false,
+      requireWorked: workedCheck ? workedCheck.checked : false,
+    };
 
     const filteredLeads = unassigned.filter(function (l) {
-      const hasBeenWorked = !!(
-        l.previousAgents && l.previousAgents.trim() !== ""
-      );
-
-      if (requireUnworked && hasBeenWorked) return false;
-      if (requireWorked && !hasBeenWorked) return false;
+      if (!passesAssignWorkFilter(l, workFilters)) return false;
 
       return (
         (selectedType === "all" ||
@@ -3255,12 +3260,8 @@ async function renderAssignLeads() {
     });
 
     filteredLeads.sort((a, b) => {
-      const countA = a.previousAgents
-        ? a.previousAgents.split(",").filter((x) => x.trim()).length
-        : 0;
-      const countB = b.previousAgents
-        ? b.previousAgents.split(",").filter((x) => x.trim()).length
-        : 0;
+      const countA = parseLeadWorkHistory(a).realAgentCount;
+      const countB = parseLeadWorkHistory(b).realAgentCount;
 
       if (selectedSort === "least_worked")
         return (
@@ -3311,19 +3312,23 @@ async function renderAssignLeads() {
     } else {
       tbody.innerHTML = displayLeads
         .map(function (lead) {
-          const prevArray = lead.previousAgents
-            ? lead.previousAgents.split(",").filter((a) => a.trim() !== "")
-            : [];
+          const { hasScrubbed, realAgents, realAgentCount } =
+            parseLeadWorkHistory(lead);
+
+          const scrubBadge = hasScrubbed
+            ? `<span style="font-size:10px; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:2px 6px; border-radius:4px; margin-left:6px; font-weight:600;">🧽 Scrubbed</span>`
+            : "";
+
           const prevBadge =
-            prevArray.length > 0
-              ? `<span title="${escHtml(lead.previousAgents)}" style="font-size:10px; background:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; margin-left:8px; font-weight:600; cursor:help;">↺ ${prevArray.length} prev agents</span>`
+            realAgentCount > 0
+              ? `<span title="${escHtml(realAgents.join(", "))}" style="font-size:10px; background:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; margin-left:6px; font-weight:600; cursor:help;">↺ ${realAgentCount} prev agent${realAgentCount === 1 ? "" : "s"}</span>`
               : "";
 
           return `
         <tr>
           <td>
-            <div style="display:flex; align-items:center;">
-              <span class="lead-name">${escHtml(lead.name)}</span>${prevBadge}
+            <div style="display:flex; align-items:center; flex-wrap:wrap;">
+              <span class="lead-name">${escHtml(lead.name)}</span>${scrubBadge}${prevBadge}
             </div>
           </td>
           <td>${lead.leadType ? `<span class="lead-type-badge lead-type-${(lead.leadType || "").toLowerCase()}">${escHtml(lead.leadType)}</span>` : "—"}</td>
@@ -3364,6 +3369,7 @@ async function renderAssignLeads() {
   // 6. Attach Event Listeners
   const triggers = [
     unworkedCheck,
+    unworkedScrubbedCheck,
     workedCheck,
     typeSelect,
     stateSelect,
@@ -3378,7 +3384,7 @@ async function renderAssignLeads() {
       }),
   );
 
-  // 🚀 AGENT READINESS & LAST ASSIGNED LISTENER
+  // 🚀 AGENT READINESS & LAST ASSIGNED LISTENER (Synced 1:1 with renderMyLeads)
   const agentSelect = document.getElementById("bulk-agent-select");
   const readinessBadge = document.getElementById("agent-readiness-badge");
   const lastBatchBadge = document.getElementById("agent-last-batch-badge");
@@ -3395,39 +3401,75 @@ async function renderAssignLeads() {
         return;
       }
 
+      const norm = (str) =>
+        (str || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const targetName = norm(selectedAgent);
+      const contractorObj = contractors.find(
+        (c) => norm(c.name) === targetName,
+      );
+      const targetEmail = contractorObj ? norm(contractorObj.email) : "";
+
+      const belongsToAgent = (lead) => {
+        const assigned = norm(lead.assignedTo);
+        if (!assigned) return false;
+        return (
+          assigned === targetName || (targetEmail && assigned === targetEmail)
+        );
+      };
+
       // --- Readiness Calculator ---
       if (readinessBadge) {
         let unworkedCount = 0;
         let callbackCount = 0;
         let outOfHoursCount = 0;
+        const flaggedLeads = [];
+
         const now = new Date();
+        const todayMidnight = new Date(now);
+        todayMidnight.setHours(0, 0, 0, 0);
+        const tzHourCache = {};
 
         State.leads.forEach((lead) => {
-          if (lead.assignedTo !== selectedAgent) return;
-          if (Config.terminalStatuses.includes(lead.status || "New")) return;
-          if (Graph.isInCoolOff(lead)) return;
-          if (lead._action === "needs_recycle") return;
+          // 1. Agent Match (normalized name OR email)
+          if (!belongsToAgent(lead)) return;
 
+          // 2. Terminal Status
+          const status = (lead.status || "New").trim();
+          if (Config.terminalStatuses.includes(status)) return;
+
+          // 2.5 🛑 3rd Contact Eviction (matches renderMyLeads)
+          if (status === "3rd Contact") return;
+
+          // 2.6 Recycle Flag
+          if (lead.flags?.includes("needs_recycle")) return;
+
+          // 3. Callback Math (MUST run BEFORE Cool-Off Shield!)
+          let waitingForDate = false;
           let isDueCallback = false;
+
           if (lead.callbackAt) {
             const scheduledDate = new Date(lead.callbackAt);
-            scheduledDate.setHours(0, 0, 0, 0);
+            if (!isNaN(scheduledDate.getTime())) {
+              scheduledDate.setHours(0, 0, 0, 0);
 
-            const todayMidnight = new Date(now);
-            todayMidnight.setHours(0, 0, 0, 0);
+              if (status === "Pending Order") {
+                if (todayMidnight <= scheduledDate) waitingForDate = true;
+              } else {
+                if (todayMidnight < scheduledDate) waitingForDate = true;
+              }
 
-            let waitingForDate = false;
-
-            if (lead.status === "Pending Order") {
-              if (todayMidnight <= scheduledDate) waitingForDate = true;
-            } else {
-              if (todayMidnight < scheduledDate) waitingForDate = true;
+              if (!waitingForDate) isDueCallback = true;
             }
-
-            if (waitingForDate) return;
-            isDueCallback = true;
           }
 
+          if (waitingForDate) return;
+
+          // 4. Cool-Off Shield (Due Callbacks bypass cool-off, matching renderMyLeads)
+          const inCoolOff = Graph.isInCoolOff(lead);
+          const passedCoolOff = isDueCallback ? true : !inCoolOff;
+          if (!passedCoolOff) return;
+
+          // 5. Timezone Shield (8 AM - 8 PM local)
           let isAwake = true;
           if (lead.state) {
             const stateKey = lead.state.toUpperCase().trim();
@@ -3439,30 +3481,60 @@ async function renderAssignLeads() {
               tz = stateTimezones[stateKey];
             }
 
-            try {
-              const localHour = parseInt(
-                new Intl.DateTimeFormat("en-US", {
-                  hour: "numeric",
-                  hour12: false,
-                  timeZone: tz,
-                }).format(now),
-                10,
-              );
-              isAwake = localHour >= 8 && localHour < 20;
-            } catch (err) {
-              console.warn("Timezone calculation failed for tz:", tz);
-              isAwake = true;
+            if (tzHourCache[tz] === undefined) {
+              try {
+                tzHourCache[tz] = parseInt(
+                  new Intl.DateTimeFormat("en-US", {
+                    hour: "numeric",
+                    hourCycle: "h23",
+                    timeZone: tz,
+                  }).format(now),
+                  10,
+                );
+              } catch (err) {
+                console.warn("Timezone calculation failed for tz:", tz);
+                tzHourCache[tz] = 12;
+              }
             }
+
+            const localHour = tzHourCache[tz];
+            isAwake = localHour >= 8 && localHour < 20;
           }
 
           if (!isAwake) {
             outOfHoursCount++;
           } else if (isDueCallback) {
             callbackCount++;
+            flaggedLeads.push({
+              id: lead.id,
+              name: lead.name,
+              status,
+              bucket: "Callback",
+              callbackAt: lead.callbackAt,
+              lastContacted: lead.lastContacted || "—",
+            });
           } else {
             unworkedCount++;
+            flaggedLeads.push({
+              id: lead.id,
+              name: lead.name,
+              status,
+              bucket: "Unworked",
+              callbackAt: "—",
+              lastContacted: lead.lastContacted || "—",
+            });
           }
         });
+
+        // Quick DevTools audit hook
+        window._readinessAudit = { agent: selectedAgent, flaggedLeads };
+        if (flaggedLeads.length > 0) {
+          console.groupCollapsed(
+            `🔍 Readiness Audit: ${selectedAgent} (${flaggedLeads.length} active)`,
+          );
+          console.table(flaggedLeads);
+          console.groupEnd();
+        }
 
         readinessBadge.style.display = "inline-flex";
         const workableActive = unworkedCount + callbackCount;
@@ -3490,14 +3562,13 @@ async function renderAssignLeads() {
         }
       }
 
-      // --- 🚀 NEW: Last Batch Calculator & Alternate Lead Recommendation ---
+      // --- Last Batch Calculator & Alternate Lead Recommendation ---
       if (lastBatchBadge) {
         const assignedLeadsWithTime = State.leads.filter(
-          (l) => l.assignedTo === selectedAgent && l.lastAssigned,
+          (l) => belongsToAgent(l) && l.lastAssigned,
         );
 
         if (assignedLeadsWithTime.length > 0) {
-          // Sort descending (newest timestamp first)
           assignedLeadsWithTime.sort(
             (a, b) =>
               new Date(b.lastAssigned).getTime() -
@@ -3509,7 +3580,6 @@ async function renderAssignLeads() {
           ).getTime();
           const typeCounts = {};
 
-          // Cluster any leads assigned within a 3-minute window (180,000 ms) of the absolute newest assignment
           for (const l of assignedLeadsWithTime) {
             const lTime = new Date(l.lastAssigned).getTime();
             if (newestTime - lTime <= 180000) {
@@ -3528,7 +3598,6 @@ async function renderAssignLeads() {
           lastBatchBadge.textContent = `Last assigned ${breakdown}`;
           lastBatchBadge.style.display = "inline-flex";
 
-          // Calculate recommendation based on broadband (OFS/MLR) vs voice (D2D TDM/D2D OFS) majority
           if (recBadge) {
             let broadbandCount = 0;
             let voiceCount = 0;
@@ -3574,6 +3643,7 @@ async function renderAssignLeads() {
       if (stateSelect) stateSelect.value = "all";
       if (sortSelect) sortSelect.value = "newest";
       if (unworkedCheck) unworkedCheck.checked = false;
+      if (unworkedScrubbedCheck) unworkedScrubbedCheck.checked = false;
       if (workedCheck) workedCheck.checked = false;
 
       currentPage = 1;
@@ -3596,6 +3666,45 @@ async function renderAssignLeads() {
   // 7. Initial Draw
   updateDynamicDropdowns();
   updateTableAndMath();
+}
+
+function parseLeadWorkHistory(lead) {
+  const tokens = (lead.previousAgents || "")
+    .split(",")
+    .map((a) => a.trim())
+    .filter(Boolean);
+
+  const isScrubToken = (t) => t.toLowerCase().includes("scrub");
+  const hasScrubbed = tokens.some(isScrubToken);
+  const realAgents = tokens.filter((t) => !isScrubToken(t));
+
+  return {
+    hasScrubbed,
+    realAgents,
+    realAgentCount: realAgents.length,
+    hasRealAgent: realAgents.length > 0,
+  };
+}
+
+function passesAssignWorkFilter(
+  lead,
+  { requireUnworked, requireUnworkedScrubbed, requireWorked },
+) {
+  if (!requireUnworked && !requireUnworkedScrubbed && !requireWorked) {
+    return true;
+  }
+
+  const { hasScrubbed, hasRealAgent } = parseLeadWorkHistory(lead);
+
+  const matchesUnworkedRaw = !hasRealAgent && !hasScrubbed;
+  const matchesUnworkedScrubbed = !hasRealAgent && hasScrubbed;
+  const matchesWorked = hasRealAgent;
+
+  return (
+    (requireUnworked && matchesUnworkedRaw) ||
+    (requireUnworkedScrubbed && matchesUnworkedScrubbed) ||
+    (requireWorked && matchesWorked)
+  );
 }
 
 /**
@@ -3696,7 +3805,7 @@ async function assignLead(leadId) {
 }
 
 async function bulkAssignToSelectedAgent() {
-  // 1. Grab all WYSIWYG dropdown filters from the UI
+  // 1. Grab all WYSIWYG dropdown & checkbox filters from the UI
   const agentSelect = document.getElementById("bulk-agent-select");
   const agentName = agentSelect ? agentSelect.value : "";
 
@@ -3716,11 +3825,18 @@ async function bulkAssignToSelectedAgent() {
   const selectedSort = sortSelect ? sortSelect.value : "newest";
 
   const unworkedCheck = document.getElementById("bulk-unworked-check");
-  const requireUnworked = unworkedCheck ? unworkedCheck.checked : false;
-
-  // 🚀 GRAB THE NEW WORKED CHECKBOX WE ADDED EARLIER
+  const unworkedScrubbedCheck = document.getElementById(
+    "bulk-unworked-scrubbed-check",
+  );
   const workedCheck = document.getElementById("bulk-worked-check");
-  const requireWorked = workedCheck ? workedCheck.checked : false;
+
+  const workFilters = {
+    requireUnworked: unworkedCheck ? unworkedCheck.checked : false,
+    requireUnworkedScrubbed: unworkedScrubbedCheck
+      ? unworkedScrubbedCheck.checked
+      : false,
+    requireWorked: workedCheck ? workedCheck.checked : false,
+  };
 
   if (!agentName) {
     UI.showToast("Please select an agent first.", "warning");
@@ -3740,7 +3856,7 @@ async function bulkAssignToSelectedAgent() {
   } catch (err) {
     console.warn("Pre-assign sync failed, proceeding with local cache:", err);
   }
-  setLoading(false); // Turn off the UI block briefly while we calculate math below
+  setLoading(false);
 
   // ==========================================
   // 🛡️ EARLY ROUTING VALIDATION
@@ -3755,7 +3871,6 @@ async function bulkAssignToSelectedAgent() {
     );
     return;
   }
-  // ==========================================
 
   // 2. Get the base unassigned pool (Using fresh data from the sync)
   const unassigned = State.leads.filter(function (l) {
@@ -3765,7 +3880,7 @@ async function bulkAssignToSelectedAgent() {
     return isValidLead && isAvailable;
   });
 
-  // 3. Filter using WYSIWYG rules + Smart Routing Bouncer
+  // 3. Filter using exact WYSIWYG rules + Smart Routing Bouncer
   const validLeads = unassigned.filter(function (l) {
     const typeMatch =
       selectedType === "all" ||
@@ -3775,11 +3890,7 @@ async function bulkAssignToSelectedAgent() {
       (l.state && l.state.toUpperCase() === selectedState.toUpperCase());
     const batchMatch = selectedBatch === "all" || l._batchId === selectedBatch;
 
-    // 🚀 Mutually exclusive Worked vs Unworked logic matching our table update
-    const hasPrevAgent = !!(l.previousAgents && l.previousAgents.trim() !== "");
-    let passesWorkFilter = true;
-    if (requireUnworked && hasPrevAgent) passesWorkFilter = false;
-    if (requireWorked && !hasPrevAgent) passesWorkFilter = false;
+    const passesWorkFilter = passesAssignWorkFilter(l, workFilters);
 
     // Make sure the selected agent hasn't worked this lead before
     const prevAgents = (l.previousAgents || "").toLowerCase();
@@ -3800,12 +3911,8 @@ async function bulkAssignToSelectedAgent() {
 
   // 4. SORT USING THE EXACT SAME RULES AS THE TABLE PREVIEW 🚀
   validLeads.sort((a, b) => {
-    const countA = a.previousAgents
-      ? a.previousAgents.split(",").filter((x) => x.trim()).length
-      : 0;
-    const countB = b.previousAgents
-      ? b.previousAgents.split(",").filter((x) => x.trim()).length
-      : 0;
+    const countA = parseLeadWorkHistory(a).realAgentCount;
+    const countB = parseLeadWorkHistory(b).realAgentCount;
 
     if (selectedSort === "least_worked") {
       return (
@@ -3822,7 +3929,6 @@ async function bulkAssignToSelectedAgent() {
     }
   });
 
-  // Dynamic labels for the Toast notification
   const stateLabel = selectedState === "all" ? "" : `${selectedState} `;
   const typeLabel = selectedType === "all" ? "leads" : `${selectedType} leads`;
   const combinedLabel = `${stateLabel}${typeLabel}`.trim();
@@ -3849,18 +3955,17 @@ async function bulkAssignToSelectedAgent() {
 
   setLoading(true);
   try {
-    // 🚀 THE FIX: Generate the official assignment timestamp
     const assignmentTimestamp = new Date().toISOString();
 
     await Promise.all(
       leadsToAssign.map(async (lead) => {
         await Graph.updateLead(lead.id, {
           Agent_x0020_Assigned: agentName,
-          LastAssigned: assignmentTimestamp, // 🚀 Stamp SharePoint
+          LastAssigned: assignmentTimestamp,
         });
 
-        lead.assignedTo = agentName; // Instantly mutates local RAM
-        lead.lastAssigned = assignmentTimestamp; // 🚀 Instantly mutates local RAM for the UI
+        lead.assignedTo = agentName;
+        lead.lastAssigned = assignmentTimestamp;
       }),
     );
 
@@ -3869,7 +3974,6 @@ async function bulkAssignToSelectedAgent() {
       "success",
     );
 
-    // 🚀 RESTORED: Redraws instantly using the updated RAM without triggering loadAllData()
     renderAssignLeads();
   } catch (err) {
     console.error("Bulk Assign Error:", err);

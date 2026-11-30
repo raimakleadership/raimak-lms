@@ -1349,15 +1349,15 @@ const Graph = (() => {
 
     return leads.map(function (lead) {
       const flags = [];
+      const assignedLower = (lead.assignedTo || "").trim().toLowerCase();
 
-      // 🚀 CELINDA SHIELD: Bypass all recycle rules for her DialMyCalls campaign
+      // 🚀 CELINDA SHIELD: Bypass all recycle rules for incomplete holding campaigns
       const isCelinda =
-        (lead.assignedTo &&
-          lead.assignedTo.trim().toLowerCase() === "remote incomplete") ||
-        "florida incomplete";
+        assignedLower === "remote incomplete" ||
+        assignedLower === "florida incomplete";
 
       // 🚀 THE BOUNCER: Is an agent actually holding this lead?
-      const isAssigned = !!(lead.assignedTo && lead.assignedTo.trim() !== "");
+      const isAssigned = assignedLower !== "";
 
       // 🛡️ THE CALLBACK SHIELD: Does the lead have a scheduled follow-up?
       const hasCallback = !!lead.callbackAt;
@@ -1376,7 +1376,6 @@ const Graph = (() => {
           const hoursSinceAssigned =
             (now - new Date(lead.lastAssigned)) / (1000 * 60 * 60);
           if (hoursSinceAssigned < 48) {
-            // 🚀 Upped to 48 hours!
             justAssigned = true;
           }
         }
@@ -1407,7 +1406,7 @@ const Graph = (() => {
             lead.status !== "3rd Contact" &&
             isAssigned &&
             !hasCallback &&
-            !justAssigned // 🚀 Protected if repaired recently
+            !justAssigned
           ) {
             flags.push("needs_recycle");
           }
@@ -1422,7 +1421,7 @@ const Graph = (() => {
             lead.status !== "3rd Contact" &&
             isAssigned &&
             !hasCallback &&
-            !justAssigned // 🚀 Protected if repaired recently
+            !justAssigned
           ) {
             const daysSince = (now - new Date(ref)) / 86400000;
             if (daysSince > recycleAfterDays) flags.push("needs_recycle");

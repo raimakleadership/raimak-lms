@@ -112,6 +112,7 @@ const Config = {
       "c.milland@raimak.com",
       "c.foor@raimak.com",
       "s.polanco@raimak.com",
+      "s.garica@raimak.com",
     ],
 
     scrubbers: [
