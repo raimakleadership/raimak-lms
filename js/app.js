@@ -437,6 +437,7 @@ window.addEventListener("DOMContentLoaded", async function () {
 
     showAppShell();
     Points.initHUDAutoHider();
+    LightTickets.init();
 
     // 🛑 THE SUSPENSION GATEKEEPER
     const userEmail = State.currentUser ? State.currentUser.email : null;

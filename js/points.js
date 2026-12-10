@@ -165,6 +165,8 @@ const Points = {
     return uniqueSalesToday.size;
   },
 
+  _scoreQueues: {},
+
   async awardPoints(actionType, leadId = null) {
     let pointValue = this.rewards[actionType];
     if (!pointValue) return false;
@@ -214,7 +216,7 @@ const Points = {
     (State.activityLog || []).forEach((log) => {
       if (
         log.action === "Status: " + Config.soldStatus &&
-        log.leadId !== leadId &&
+        String(log.leadId) !== String(leadId) &&
         new Date(log.timestamp).toDateString() === todayString
       ) {
         const pastLead = (State.leads || []).find(
@@ -225,7 +227,7 @@ const Points = {
           cleanName(pastLead.assignedTo) === cleanName(beneficiaryName) &&
           pastLead.status === Config.soldStatus
         ) {
-          uniqueSalesToday.add(log.leadId);
+          uniqueSalesToday.add(String(log.leadId));
         }
       }
     });
@@ -237,76 +239,120 @@ const Points = {
       pointValue += previousSalesCount * 2;
     }
 
-    try {
-      // 🚀 THE PATCH: Passing the dynamically resolved beneficiaryEmail
-      if (
-        leadId &&
-        (await Graph.checkLedgerForDuplicate(
-          leadId,
-          actionType,
-          beneficiaryEmail,
-        ))
-      )
-        return false;
+    // Serialize per-agent score updates so rapid back-to-back actions never race each other
+    const prevTask = this._scoreQueues[beneficiaryEmail] || Promise.resolve();
+    const runTask = prevTask.then(async () => {
+      try {
+        if (
+          leadId &&
+          (await Graph.checkLedgerForDuplicate(
+            leadId,
+            actionType,
+            beneficiaryEmail,
+          ))
+        ) {
+          return false;
+        }
 
-      const myScoreIndex = State.agentScores.findIndex(
-        (s) => s.AgentEmail.toLowerCase() === beneficiaryEmail,
-      );
-      let myScoreId = null,
-        newCurrentPoints = pointValue,
-        newLifetimePoints = pointValue;
+        if (!Array.isArray(State.agentScores)) State.agentScores = [];
 
-      if (myScoreIndex !== -1) {
-        newCurrentPoints = State.agentScores[myScoreIndex].CurrentPoints +=
-          pointValue;
-        newLifetimePoints = State.agentScores[myScoreIndex].LifetimePoints +=
-          pointValue;
-        myScoreId = State.agentScores[myScoreIndex].id;
-      }
+        let myScoreIndex = State.agentScores.findIndex(
+          (s) => (s.AgentEmail || "").toLowerCase().trim() === beneficiaryEmail,
+        );
 
-      const currentUserEmail = (State.currentUser?.email || "")
-        .toLowerCase()
-        .trim();
-      if (beneficiaryEmail === currentUserEmail) {
-        const oldLevel = this.calculateLevel(this.lifetimePoints);
-        const newLevel = this.calculateLevel(newLifetimePoints);
-        this.currentBalance = newCurrentPoints;
-        this.lifetimePoints = newLifetimePoints;
+        // Fetch LIVE server score before adding (prevents stale tabs / admin edits from wiping progress)
+        let liveRow;
+        if (myScoreIndex !== -1 && State.agentScores[myScoreIndex].id) {
+          liveRow = await Graph.getAgentScoreById(
+            State.agentScores[myScoreIndex].id,
+          );
+        } else {
+          const allLive = await Graph.getAgentScores();
+          State.agentScores = allLive;
+          myScoreIndex = allLive.findIndex(
+            (s) =>
+              (s.AgentEmail || "").toLowerCase().trim() === beneficiaryEmail,
+          );
+          if (myScoreIndex !== -1) {
+            liveRow = allLive[myScoreIndex];
+          } else {
+            liveRow = await Graph.createAgentScore(
+              beneficiaryEmail,
+              beneficiaryName || beneficiaryEmail,
+            );
+            State.agentScores.push(liveRow);
+            myScoreIndex = State.agentScores.length - 1;
+          }
+        }
 
-        let maxP =
-          pointValue >= 400
-            ? 50
-            : pointValue >= 300
-              ? 40
-              : pointValue >= 200
-                ? 35
-                : pointValue >= 100
-                  ? 25
-                  : 12;
-        const particleCount =
-          Math.floor(Math.random() * (maxP - Math.ceil(maxP * 0.25) + 1)) +
-          Math.ceil(maxP * 0.25);
-        this.flyParticlesToHUD(particleCount, pointValue);
+        const newCurrentPoints = (liveRow.CurrentPoints || 0) + pointValue;
+        const newLifetimePoints = (liveRow.LifetimePoints || 0) + pointValue;
 
-        if (newLevel > oldLevel) Points.triggerLevelUp(newLevel);
-      }
-
-      await Graph.writeLedgerTransaction(
-        beneficiaryEmail,
-        actionType,
-        pointValue,
-        leadId,
-      );
-      if (myScoreId)
+        // Commit score to SharePoint FIRST so failed writes never fake a level-up
         await Graph.updateAgentScore(
-          myScoreId,
+          liveRow.id,
           newCurrentPoints,
           newLifetimePoints,
         );
-      return true;
-    } catch (error) {
-      return false;
-    }
+
+        // Record receipt in ledger (log error if receipt fails, without breaking awarded score)
+        try {
+          await Graph.writeLedgerTransaction(
+            beneficiaryEmail,
+            actionType,
+            pointValue,
+            leadId,
+          );
+        } catch (ledgerErr) {
+          console.error(
+            "⚠️ [Points] Score saved, but ledger receipt failed:",
+            ledgerErr,
+          );
+        }
+
+        // Sync local RAM with confirmed server totals
+        State.agentScores[myScoreIndex].CurrentPoints = newCurrentPoints;
+        State.agentScores[myScoreIndex].LifetimePoints = newLifetimePoints;
+
+        const currentUserEmail = (State.currentUser?.email || "")
+          .toLowerCase()
+          .trim();
+        if (beneficiaryEmail === currentUserEmail) {
+          const oldLevel = this.calculateLevel(this.lifetimePoints);
+          const newLevel = this.calculateLevel(newLifetimePoints);
+          this.currentBalance = newCurrentPoints;
+          this.lifetimePoints = newLifetimePoints;
+
+          let maxP =
+            pointValue >= 400
+              ? 50
+              : pointValue >= 300
+                ? 40
+                : pointValue >= 200
+                  ? 35
+                  : pointValue >= 100
+                    ? 25
+                    : 12;
+          const particleCount =
+            Math.floor(Math.random() * (maxP - Math.ceil(maxP * 0.25) + 1)) +
+            Math.ceil(maxP * 0.25);
+          this.flyParticlesToHUD(particleCount, pointValue);
+
+          if (newLevel > oldLevel) Points.triggerLevelUp(newLevel);
+        }
+
+        return true;
+      } catch (error) {
+        console.error(
+          `❌ [Points.awardPoints] Failed for ${beneficiaryEmail} (${actionType}):`,
+          error,
+        );
+        return false;
+      }
+    });
+
+    this._scoreQueues[beneficiaryEmail] = runTask.catch(() => {});
+    return runTask;
   },
 
   async purchaseItem(itemId, cost) {

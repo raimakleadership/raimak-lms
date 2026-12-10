@@ -10,6 +10,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
     <script src="js/config.js?v=5.0"></script>
+    <script src="js/tickets.js?v=1.0"></script>
     <script src="js/auth.js?v=5.0"></script>
     <script src="js/graph.js?v=5.0"></script>
     <script src="js/app.js?v=5.0"></script>
@@ -1798,6 +1799,113 @@
     .is-flashing { animation: red-flash 0.5s ease-out forwards; }
     @keyframes red-flash { 0% { opacity: 1; } 100% { opacity: 0; } }
   </style>
+</template>
+
+<!-- ==========================================
+     ⚡ LIGHT TICKETS — FLOATING SUPPORT WIDGET
+========================================== -->
+<template id="tmpl-light-tickets">
+  <div id="lt-root" class="lt-root">
+    <!-- Floating Action Button (Bottom-Right) -->
+    <button
+      id="lt-fab"
+      class="lt-fab"
+      type="button"
+      aria-label="Open Light Tickets Support"
+      aria-expanded="false"
+      title="Report a Bug or Suggestion"
+    >
+      <span class="lt-fab-pulse"></span>
+      <svg class="lt-fab-icon lt-icon-open" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+      </svg>
+      <svg class="lt-fab-icon lt-icon-close" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+      <span class="lt-fab-label">Support</span>
+    </button>
+
+    <!-- Pop-Up Support Panel -->
+    <section
+      id="lt-panel"
+      class="lt-panel"
+      role="dialog"
+      aria-labelledby="lt-title"
+      aria-hidden="true"
+    >
+      <header class="lt-header">
+        <div class="lt-header-left">
+          <span class="lt-status-dot"></span>
+          <div>
+            <h3 id="lt-title" class="lt-title">Light Tickets</h3>
+            <span id="lt-origin-tag" class="lt-subtitle">// FRONTIER LMS SUPPORT</span>
+          </div>
+        </div>
+        <button id="lt-close-btn" class="lt-close-btn" type="button" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </header>
+
+      <!-- Ticket Form View -->
+      <form id="lt-form" class="lt-body">
+        <div class="lt-category-row" role="radiogroup" aria-label="Ticket Type">
+          <button type="button" class="lt-pill active" data-type="Bug">🐛 Bug</button>
+          <button type="button" class="lt-pill" data-type="Suggestion">💡 Idea</button>
+          <button type="button" class="lt-pill" data-type="Lead / Data">📋 Lead Issue</button>
+        </div>
+
+        <div class="lt-field">
+          <label for="lt-body-input">What happened or what would help?</label>
+          <textarea
+            id="lt-body-input"
+            class="lt-textarea"
+            rows="4"
+            maxlength="4000"
+            required
+            placeholder="Describe the bug, steps to reproduce, or feature idea..."
+          ></textarea>
+          <div class="lt-meta-row">
+            <span id="lt-agent-preview" class="lt-meta-chip">Agent: —</span>
+            <span id="lt-char-count" class="lt-char-count">0 / 4000</span>
+          </div>
+        </div>
+
+        <!-- Collapsible Auto-Debug Preview -->
+        <details class="lt-debug-details">
+          <summary>
+            <span>⚡ Diagnostics attached automatically</span>
+            <span id="lt-log-count" class="lt-log-badge">0 logs</span>
+          </summary>
+          <pre id="lt-debug-preview" class="lt-debug-preview"></pre>
+        </details>
+
+        <div class="lt-footer">
+          <button type="submit" id="lt-submit-btn" class="btn-primary lt-submit-btn">
+            Submit Ticket
+          </button>
+        </div>
+      </form>
+
+      <!-- Success Confirmation View -->
+      <div id="lt-success" class="lt-success" style="display: none;">
+        <div class="lt-success-icon">⚡</div>
+        <h4>Ticket Logged!</h4>
+        <p>Your report and live diagnostics have been sent to IT.</p>
+        <div class="lt-ticket-id-box">
+          <span class="lt-ticket-id-label">TICKET ID</span>
+          <strong id="lt-created-id">LT-000000-XXXX</strong>
+        </div>
+        <div class="lt-success-actions">
+          <button type="button" id="lt-new-btn" class="btn-cyan">Send Another</button>
+          <button type="button" id="lt-done-btn" class="btn-primary">Done</button>
+        </div>
+      </div>
+    </section>
+  </div>
 </template>
   </body>
 </html>

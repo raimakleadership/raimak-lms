@@ -1333,6 +1333,88 @@ const Graph = (() => {
   }
 
   // ============================================================
+  //  SUPPORT TICKETS (LIGHT TICKETS)
+  // ============================================================
+
+  async function createSupportTicket(ticketFields) {
+    await resolveSiteIds();
+
+    if (!lists.supportTicketList) {
+      throw new Error("Missing Config.sharePoint.lists.supportTicketList.");
+    }
+
+    const url =
+      base +
+      "/sites/" +
+      siteIds.leadship + // Swap to siteIds.team if the list lives on the team site
+      "/lists/" +
+      lists.supportTicketList +
+      "/items";
+
+    return apiFetch(url, {
+      method: "POST",
+      body: { fields: ticketFields },
+    });
+  }
+
+  async function getSupportTickets() {
+    await resolveSiteIds();
+
+    const url =
+      base +
+      "/sites/" +
+      siteIds.leadship + // Match the site used above
+      "/lists/" +
+      lists.supportTicketList +
+      "/items?expand=fields&$top=500";
+
+    const raw = await getAllItems(url);
+
+    return raw
+      .map((item) => {
+        const f = item.fields || {};
+        return {
+          id: item.id,
+          ticketId: f.Title || "",
+          agent: f.Agent || "",
+          body: f.Body || "",
+          status: f.Status || "Unresolved",
+          origin: f.Origin || "",
+          debugOutput: f.DebugOutput || "",
+          createdAt: item.createdDateTime || f.Created || null,
+          modified: item.lastModifiedDateTime || null,
+        };
+      })
+      .sort((a, b) => {
+        const tA = a.createdAt || "";
+        const tB = b.createdAt || "";
+        return tB > tA ? 1 : tB < tA ? -1 : 0;
+      });
+  }
+
+  async function updateSupportTicket(itemId, fields) {
+    await resolveSiteIds();
+
+    const url =
+      base +
+      "/sites/" +
+      siteIds.leadship + // Match the site used above
+      "/lists/" +
+      lists.supportTicketList +
+      "/items/" +
+      itemId +
+      "/fields";
+
+    return apiFetch(url, {
+      method: "PATCH",
+      body: fields,
+      headers: {
+        "If-Match": "*",
+      },
+    });
+  }
+
+  // ============================================================
   //  BUSINESS RULES
   // ============================================================
 
@@ -1576,6 +1658,24 @@ const Graph = (() => {
   }
 
   function isInCoolOff(lead) {
+    // Temporary Frontier NC/SC blackout: 12/4/26 11:00 PM EST to 12/7/26 8:00 AM EST
+    const leadState = (lead.state || "").trim().toUpperCase();
+    const isBlackoutState =
+      leadState === "NC" ||
+      leadState === "SC" ||
+      leadState === "NORTH CAROLINA" ||
+      leadState === "SOUTH CAROLINA";
+
+    if (isBlackoutState) {
+      const now = Date.now();
+      const blackoutStart = Date.parse("2026-12-04T23:00:00-05:00");
+      const blackoutEnd = Date.parse("2026-12-07T08:00:00-05:00");
+
+      if (now >= blackoutStart && now < blackoutEnd) {
+        return true;
+      }
+    }
+
     const currentStatus = (lead.status || "").trim().toLowerCase();
 
     if (currentStatus === "new") return false;
@@ -1700,5 +1800,8 @@ const Graph = (() => {
     writeLedgerTransaction,
     updateAgentScore,
     createRewardOrder,
+    createSupportTicket,
+    getSupportTickets,
+    updateSupportTicket,
   };
 })();
