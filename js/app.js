@@ -5822,6 +5822,138 @@ async function renderDailyReport() {
   }
 }
 
+function _tallyReportLogs(logs) {
+  const emailToName = {};
+  (State.contractors || []).forEach((c) => {
+    if (c.email) emailToName[c.email.toLowerCase().trim()] = c.name;
+  });
+
+  const soldStatus =
+    (typeof Config !== "undefined" && Config.soldStatus) || "Sold";
+  const agentData = {};
+
+  logs.forEach((log) => {
+    if (!log.timestamp) return;
+
+    const actionStr = (log.action || log.ActionType || "").trim();
+    const leadId = log.leadId || log.LeadID;
+
+    const isContact =
+      !!actionStr &&
+      (actionStr.indexOf("Status:") === 0 || actionStr.includes("Contact"));
+    const isSale = actionStr === "Status: " + soldStatus;
+    const isScrub = actionStr.toLowerCase().startsWith("scrubbed");
+
+    // Skip non-production logs (e.g., Admin System Repair)
+    if (!isContact && !isSale && !isScrub) return;
+
+    const rawAgent = (log.agentEmail || log.agent || "Unknown").trim();
+    const key = rawAgent.toLowerCase();
+    const displayName = emailToName[key] || rawAgent;
+    const localDateStr = new Date(log.timestamp).toLocaleDateString();
+
+    if (!agentData[key]) {
+      agentData[key] = {
+        agent: displayName,
+        dailyContactIds: {},
+        dailyScrubIds: {},
+        dailySaleIds: {},
+        daysWorked: new Set(),
+        timestampsByDay: {},
+      };
+    }
+
+    const entry = agentData[key];
+    const uniqueKey = leadId
+      ? String(leadId)
+      : `log_${log.id || log.timestamp}`;
+
+    if (isContact) {
+      if (!entry.dailyContactIds[localDateStr])
+        entry.dailyContactIds[localDateStr] = new Set();
+      entry.dailyContactIds[localDateStr].add(uniqueKey);
+    }
+
+    if (isScrub) {
+      if (!entry.dailyScrubIds[localDateStr])
+        entry.dailyScrubIds[localDateStr] = new Set();
+      entry.dailyScrubIds[localDateStr].add(uniqueKey);
+    }
+
+    if (isSale) {
+      if (!entry.dailySaleIds[localDateStr])
+        entry.dailySaleIds[localDateStr] = new Set();
+      entry.dailySaleIds[localDateStr].add(uniqueKey);
+    }
+
+    entry.daysWorked.add(localDateStr);
+    if (!entry.timestampsByDay[localDateStr])
+      entry.timestampsByDay[localDateStr] = [];
+    entry.timestampsByDay[localDateStr].push(new Date(log.timestamp).getTime());
+  });
+
+  // Finalize daily and total counts
+  return Object.values(agentData)
+    .map((data) => {
+      const dailyContacts = {};
+      const dailyScrubs = {};
+      const dailySales = {};
+      let totalContacts = 0;
+      let totalScrubs = 0;
+      let totalSales = 0;
+
+      data.daysWorked.forEach((d) => {
+        const c = data.dailyContactIds[d] ? data.dailyContactIds[d].size : 0;
+        const sc = data.dailyScrubIds[d] ? data.dailyScrubIds[d].size : 0;
+        const s = data.dailySaleIds[d] ? data.dailySaleIds[d].size : 0;
+        dailyContacts[d] = c;
+        dailyScrubs[d] = sc;
+        dailySales[d] = s;
+        totalContacts += c;
+        totalScrubs += sc;
+        totalSales += s;
+      });
+
+      // Calculate Time Gaps (Ignoring lunch/breaks over 2hrs)
+      let totalDiffMs = 0,
+        diffCount = 0;
+      Object.values(data.timestampsByDay).forEach((dayTimes) => {
+        if (dayTimes.length > 1) {
+          dayTimes.sort((a, b) => a - b);
+          for (let i = 1; i < dayTimes.length; i++) {
+            const diff = dayTimes[i] - dayTimes[i - 1];
+            if (diff > 0 && diff < 7200000) {
+              totalDiffMs += diff;
+              diffCount++;
+            }
+          }
+        }
+      });
+
+      let avgTimeStr = "—";
+      if (diffCount > 0) {
+        const avgMs = totalDiffMs / diffCount;
+        avgTimeStr = `${Math.floor(avgMs / 60000)}m ${Math.floor((avgMs % 60000) / 1000)}s`;
+      }
+
+      return {
+        agent: data.agent,
+        totalContacts,
+        totalScrubs,
+        totalSales,
+        dailyContacts,
+        dailyScrubs,
+        dailySales,
+        daysWorked: data.daysWorked,
+        avgTimeStr,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalContacts - a.totalContacts || b.totalScrubs - a.totalScrubs,
+    );
+}
+
 async function exportDateRangeCSV() {
   const startVal = document.getElementById("export-start").value;
   const endVal = document.getElementById("export-end").value;
@@ -5831,7 +5963,7 @@ async function exportDateRangeCSV() {
   if (!startVal || !endVal)
     return UI.showToast("Select a date range.", "warning");
 
-  // 🛑 THE FIX: Force Local Time by splitting the YYYY-MM-DD string
+  // Force Local Time by splitting the YYYY-MM-DD string
   const [sYear, sMonth, sDay] = startVal.split("-");
   const startObj = new Date(sYear, sMonth - 1, sDay, 0, 0, 0, 0);
 
@@ -5846,134 +5978,86 @@ async function exportDateRangeCSV() {
   }
 
   try {
+    const filterLower = agentFilter.toLowerCase().trim();
+
     // 1. Filter Logs by Date AND Agent
-    let logs = (State.activityLog || []).filter((log) => {
+    const logs = (State.activityLog || []).filter((log) => {
       if (!log.timestamp) return false;
       const logDate = new Date(log.timestamp);
-      const isWithinDate = logDate >= startObj && logDate <= endObj;
+      if (logDate < startObj || logDate > endObj) return false;
 
-      if (!isWithinDate) return false;
       if (agentFilter !== "ALL") {
-        return log.agentEmail === agentFilter || log.agent === agentFilter;
+        const logEmail = (log.agentEmail || "").toLowerCase().trim();
+        const logAgent = (log.agent || "").toLowerCase().trim();
+        return logEmail === filterLower || logAgent === filterLower;
       }
       return true;
     });
 
     // 2. Generate a reference list of every date in the range
     const rangeDates = [];
-    let curr = new Date(startObj);
+    const curr = new Date(startObj);
     while (curr <= endObj) {
       rangeDates.push(curr.toLocaleDateString());
       curr.setDate(curr.getDate() + 1);
     }
 
-    const agentData = {};
+    // 3. Tally Data (contacts, scrubs, and sales separated & deduplicated per day)
+    const agents = _tallyReportLogs(logs);
 
-    // 3. Tally Data
-    logs.forEach((log) => {
-      const email = log.agentEmail || log.agent || "Unknown";
-      const localDateStr = new Date(log.timestamp).toLocaleDateString();
-
-      if (!agentData[email]) {
-        agentData[email] = {
-          agent: email,
-          totalContacts: 0,
-          totalSales: 0,
-          dailyCounts: {},
-          dailySales: {},
-          daysWorked: new Set(),
-          timestampsByDay: {},
-        };
-      }
-
-      agentData[email].totalContacts++;
-      agentData[email].dailyCounts[localDateStr] =
-        (agentData[email].dailyCounts[localDateStr] || 0) + 1;
-
-      if (
-        log.action &&
-        (log.action.includes("Sold") || log.action.includes("Sale"))
-      ) {
-        agentData[email].totalSales++;
-        agentData[email].dailySales[localDateStr] =
-          (agentData[email].dailySales[localDateStr] || 0) + 1;
-      }
-
-      agentData[email].daysWorked.add(localDateStr);
-      if (!agentData[email].timestampsByDay[localDateStr])
-        agentData[email].timestampsByDay[localDateStr] = [];
-      agentData[email].timestampsByDay[localDateStr].push(
-        new Date(log.timestamp).getTime(),
-      );
-    });
+    if (agents.length === 0) {
+      return UI.showToast("No activity found.", "warning");
+    }
 
     // 4. Build CSV Rows (Block Format per Agent)
     const csvRows = [];
 
-    // Global Header for the Base Stats
     csvRows.push(
       [
         "Agent",
         "Total Contacts",
+        "Total Scrubs",
         "Total Sales",
         "Overall Close Rate",
         "Days Logged In",
         "Avg Contacts/Active Day",
+        "Avg Scrubs/Active Day",
         "Avg Time Between Contacts",
       ].join(","),
     );
 
     // 5. Build Each Agent's Scorecard Block
-    Object.values(agentData).forEach((data) => {
+    agents.forEach((data) => {
       const activeDays = data.daysWorked.size || 1;
-
-      // Calculate Time Gaps (Ignoring lunch/breaks over 2hrs)
-      let totalDiffMs = 0,
-        diffCount = 0;
-      Object.values(data.timestampsByDay).forEach((dayTimes) => {
-        if (dayTimes.length > 1) {
-          dayTimes.sort((a, b) => a - b);
-          for (let i = 1; i < dayTimes.length; i++) {
-            const diff = dayTimes[i] - dayTimes[i - 1];
-            if (diff < 7200000) {
-              totalDiffMs += diff;
-              diffCount++;
-            }
-          }
-        }
-      });
-
-      let avgTimeStr = "—";
-      if (diffCount > 0) {
-        const avgMs = totalDiffMs / diffCount;
-        avgTimeStr = `${Math.floor(avgMs / 60000)}m ${Math.floor((avgMs % 60000) / 1000)}s`;
-      }
-
       const overallCloseRate =
         data.totalContacts > 0
           ? Math.round((data.totalSales / data.totalContacts) * 100) + "%"
           : "0%";
 
-      // ROW 1: The Agent's Base Stats
+      // ROW 1: Base Stats
       csvRows.push(
         [
-          `"${data.agent}"`,
+          `"${data.agent.replace(/"/g, '""')}"`,
           data.totalContacts,
+          data.totalScrubs,
           data.totalSales,
           `"${overallCloseRate}"`,
           activeDays,
           (data.totalContacts / activeDays).toFixed(1),
-          `"${avgTimeStr}"`,
+          (data.totalScrubs / activeDays).toFixed(1),
+          `"${data.avgTimeStr}"`,
         ].join(","),
       );
 
-      // Filter out dates where this specific agent made 0 contacts
+      // Include any date with contacts, scrubs, or sales
       const activeDatesOnly = rangeDates.filter(
-        (dateStr) => (data.dailyCounts[dateStr] || 0) > 0,
+        (dateStr) =>
+          (data.dailyContacts[dateStr] || 0) > 0 ||
+          (data.dailyScrubs[dateStr] || 0) > 0 ||
+          (data.dailySales[dateStr] || 0) > 0,
       );
 
       if (activeDatesOnly.length > 0) {
-        // Separates Base Stats from Date Headers
         csvRows.push("");
 
         // ROW 2: Date Headers
@@ -5983,12 +6067,21 @@ async function exportDateRangeCSV() {
 
         // ROW 3: Contacts
         csvRows.push(
-          ["Contacts", ...activeDatesOnly.map((d) => data.dailyCounts[d])].join(
-            ",",
-          ),
+          [
+            "Contacts",
+            ...activeDatesOnly.map((d) => data.dailyContacts[d] || 0),
+          ].join(","),
         );
 
-        // ROW 4: Sales
+        // ROW 4: Scrubs
+        csvRows.push(
+          [
+            "Scrubs",
+            ...activeDatesOnly.map((d) => data.dailyScrubs[d] || 0),
+          ].join(","),
+        );
+
+        // ROW 5: Sales
         csvRows.push(
           [
             "Sales",
@@ -5996,31 +6089,21 @@ async function exportDateRangeCSV() {
           ].join(","),
         );
 
-        // ROW 5: Close Rate
+        // ROW 6: Close Rate
         csvRows.push(
           [
             "Close Rate",
             ...activeDatesOnly.map((d) => {
-              const c = data.dailyCounts[d];
+              const c = data.dailyContacts[d] || 0;
               const s = data.dailySales[d] || 0;
-              return `"${Math.round((s / c) * 100)}%"`;
+              return `"${c > 0 ? Math.round((s / c) * 100) : 0}%"`;
             }),
           ].join(","),
         );
       }
 
-      // Pushing two empty strings creates a double line break between agents
       csvRows.push("", "");
     });
-
-    if (csvRows.length === 1) {
-      // Only headers generated
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Download CSV";
-      }
-      return UI.showToast("No activity found.", "warning");
-    }
 
     // 6. Download Trigger
     const csvContent = csvRows.join("\n");
@@ -6030,7 +6113,7 @@ async function exportDateRangeCSV() {
     a.href = url;
     a.download = `Report_${agentFilter}_${startVal}_to_${endVal}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     UI.showToast("Report downloaded!", "success");
   } catch (err) {
@@ -6046,8 +6129,6 @@ async function exportDateRangeCSV() {
 
 function exportReportCSV() {
   const now = new Date();
-
-  // Force local time boundaries for exactly TODAY
   const startObj = new Date(
     now.getFullYear(),
     now.getMonth(),
@@ -6069,76 +6150,33 @@ function exportReportCSV() {
   const todayStr = now.toLocaleDateString();
 
   // 1. Filter logs for TODAY only
-  let todayLogs = (State.activityLog || []).filter((log) => {
+  const todayLogs = (State.activityLog || []).filter((log) => {
     if (!log.timestamp) return false;
     const logDate = new Date(log.timestamp);
     return logDate >= startObj && logDate <= endObj;
   });
 
-  const agentData = {};
+  // 2. Tally Data
+  const agents = _tallyReportLogs(todayLogs);
 
-  // 2. Tally Data (Using the same advanced math as the Date Range tool)
-  todayLogs.forEach((log) => {
-    const email = log.agentEmail || log.agent || "Unknown";
-
-    if (!agentData[email]) {
-      agentData[email] = {
-        agent: email,
-        totalContacts: 0,
-        totalSales: 0,
-        timestamps: [],
-      };
-    }
-
-    agentData[email].totalContacts++;
-
-    if (
-      log.action &&
-      (log.action.includes("Sold") || log.action.includes("Sale"))
-    ) {
-      agentData[email].totalSales++;
-    }
-
-    agentData[email].timestamps.push(new Date(log.timestamp).getTime());
-  });
+  if (agents.length === 0) {
+    return UI.showToast("No activity found for today.", "warning");
+  }
 
   // 3. Build CSV Rows
-  const csvRows = [];
-
-  // Global Header
-  csvRows.push(
+  const csvRows = [
     [
       "Agent",
       "Contacts Today",
+      "Scrubs Today",
       "Sales Today",
       "Close Rate",
       "Avg Time Between Contacts",
       "Date",
     ].join(","),
-  );
+  ];
 
-  // 4. Calculate Advanced Metrics per Agent
-  Object.values(agentData).forEach((data) => {
-    // Calculate Time Gaps (Ignoring lunch/breaks over 2hrs)
-    let totalDiffMs = 0,
-      diffCount = 0;
-    if (data.timestamps.length > 1) {
-      data.timestamps.sort((a, b) => a - b);
-      for (let i = 1; i < data.timestamps.length; i++) {
-        const diff = data.timestamps[i] - data.timestamps[i - 1];
-        if (diff < 7200000) {
-          totalDiffMs += diff;
-          diffCount++;
-        }
-      }
-    }
-
-    let avgTimeStr = "—";
-    if (diffCount > 0) {
-      const avgMs = totalDiffMs / diffCount;
-      avgTimeStr = `${Math.floor(avgMs / 60000)}m ${Math.floor((avgMs % 60000) / 1000)}s`;
-    }
-
+  agents.forEach((data) => {
     const closeRate =
       data.totalContacts > 0
         ? Math.round((data.totalSales / data.totalContacts) * 100) + "%"
@@ -6146,33 +6184,29 @@ function exportReportCSV() {
 
     csvRows.push(
       [
-        `"${data.agent}"`,
+        `"${data.agent.replace(/"/g, '""')}"`,
         data.totalContacts,
+        data.totalScrubs,
         data.totalSales,
         `"${closeRate}"`,
-        `"${avgTimeStr}"`,
+        `"${data.avgTimeStr}"`,
         `"${todayStr}"`,
       ].join(","),
     );
   });
 
-  if (csvRows.length === 1) {
-    return UI.showToast("No activity found for today.", "warning");
-  }
-
-  // 5. Download Trigger
+  // 4. Download Trigger
   const csvContent = csvRows.join("\n");
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
 
-  // Format the filename safely (e.g. 5-29-2026)
   const safeDate = todayStr.replace(/\//g, "-");
   a.download = `raimak-daily-report-${safeDate}.csv`;
 
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 
   UI.showToast("Daily report exported!", "success");
 }
