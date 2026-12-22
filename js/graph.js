@@ -665,6 +665,31 @@ const Graph = (() => {
     });
   }
 
+  async function getAgentScoreById(itemId) {
+    await resolveSiteIds();
+
+    const url =
+      base +
+      "/sites/" +
+      siteIds.team +
+      "/lists/" +
+      lists.agentScores +
+      "/items/" +
+      itemId +
+      "?expand=fields($select=AgentEmail,AgentName,CurrentPoints,LifetimePoints)";
+
+    const item = await apiFetch(url, { method: "GET" });
+    const f = (item && item.fields) || {};
+    return {
+      id: item.id,
+      AgentEmail: f.AgentEmail || "",
+      AgentName: f.AgentName || "",
+      CurrentPoints: typeof f.CurrentPoints === "number" ? f.CurrentPoints : 0,
+      LifetimePoints:
+        typeof f.LifetimePoints === "number" ? f.LifetimePoints : 0,
+    };
+  }
+
   async function createAgentScore(email, name) {
     await resolveSiteIds();
 
@@ -1795,6 +1820,7 @@ const Graph = (() => {
     isInCoolOff,
     agentContactsToday,
     getAgentScores,
+    getAgentScoreById,
     createAgentScore,
     checkLedgerForDuplicate,
     writeLedgerTransaction,
