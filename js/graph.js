@@ -1694,7 +1694,7 @@ const Graph = (() => {
     if (isBlackoutState) {
       const now = Date.now();
       const blackoutStart = Date.parse("2026-12-04T23:00:00-05:00");
-      const blackoutEnd = Date.parse("2026-12-07T08:00:00-05:00");
+      const blackoutEnd = Date.parse("2027-12-07T08:00:00-05:00");
 
       if (now >= blackoutStart && now < blackoutEnd) {
         return true;
